@@ -1,0 +1,191 @@
+---
+- name: Deploy Docker application
+  hosts: tag_terraform
+  remote_user: ubuntu
+  become: true
+  gather_facts: false
+
+  vars_files:
+    - secrets.yml
+
+  vars:
+    # Ubuntu's Google Cloud mirror. security.ubuntu.com times out from GCP VMs,
+    # while this mirror also carries noble-security.
+    ubuntu_mirror: http://europe-west9-a.gce.clouds.archive.ubuntu.com/ubuntu/
+
+  tasks:
+    - name: Wait for SSH on a freshly created VM
+      ansible.builtin.wait_for_connection:
+        timeout: 300
+
+    - name: Fetch security updates from the Google Cloud mirror
+      ansible.builtin.replace:
+        path: /etc/apt/sources.list.d/ubuntu.sources
+        regexp: '^URIs: http://security\.ubuntu\.com/ubuntu/?$'
+        replace: "URIs: {{ ubuntu_mirror }}"
+
+    - name: Make apt fail fast instead of hanging on a dead server
+      ansible.builtin.copy:
+        dest: /etc/apt/apt.conf.d/99timeouts
+        content: |
+          Acquire::http::Timeout "20";
+          Acquire::https::Timeout "20";
+          Acquire::Retries "3";
+        mode: "0644"
+
+    - name: Install Docker
+      ansible.builtin.apt:
+        name:
+          - docker.io
+          - docker-compose-v2
+        state: present
+        update_cache: true
+      # Ubuntu's mirror is several servers; if one answers 503, a new attempt
+      # usually lands on a healthy one.
+      register: docker_install
+      until: docker_install is succeeded
+      retries: 5
+      delay: 10
+
+    - name: Ensure Docker service is running
+      ansible.builtin.service:
+        name: docker
+        state: started
+        enabled: true
+
+    - name: Create application directory
+      ansible.builtin.file:
+        path: /opt/app
+        state: directory
+        owner: root
+        group: root
+        mode: "0755"
+
+    - name: Create certificate directory
+      ansible.builtin.file:
+        path: /opt/app/certs
+        state: directory
+        owner: root
+        group: root
+        mode: "0700"
+
+    - name: Copy Docker Compose file
+      ansible.builtin.copy:
+        src: docker-compose.yaml
+        dest: /opt/app/docker-compose.yaml
+        owner: root
+        group: root
+        mode: "0644"
+
+    - name: Create the folder certbot writes its ownership-check files to
+      ansible.builtin.file:
+        path: /var/www/certbot
+        state: directory
+        owner: root
+        group: root
+        mode: "0755"
+
+    # Extra nginx config, mounted into the container by docker-compose.yaml.
+    # Let's Encrypt checks http://<ip>/.well-known/acme-challenge/<token>;
+    # this serves that path from /var/www/certbot and redirects the rest to HTTPS.
+    - name: Add nginx config for the Let's Encrypt check
+      ansible.builtin.copy:
+        dest: /opt/app/nginx-acme.conf
+        owner: root
+        group: root
+        mode: "0644"
+        content: |
+          server {
+              listen 80;
+              server_name {{ ansible_host | default(inventory_hostname) }};
+
+              location /.well-known/acme-challenge/ {
+                  root /var/www/certbot;
+              }
+
+              location / {
+                  return 301 https://$host$request_uri;
+              }
+          }
+
+    # Self-signed placeholder so nginx can start before the real certificate
+    # exists. force: false = never overwrite the Let's Encrypt cert on reruns.
+    - name: Copy placeholder TLS certificate (first run only)
+      ansible.builtin.copy:
+        src: cert/server.crt
+        dest: /opt/app/certs/server.crt
+        owner: root
+        group: root
+        mode: "0644"
+        force: false
+
+    - name: Copy placeholder TLS private key (first run only)
+      ansible.builtin.copy:
+        src: cert/server.key
+        dest: /opt/app/certs/server.key
+        owner: root
+        group: root
+        mode: "0600"
+        force: false
+
+    - name: Login to GitHub Container Registry
+      ansible.builtin.shell: |
+        echo "{{ ghcr_token }}" | docker login ghcr.io \
+          -u "{{ ghcr_username }}" \
+          --password-stdin
+
+    - name: Pull latest Docker images
+      ansible.builtin.shell: docker compose pull
+      args:
+        chdir: /opt/app
+
+    - name: Start application
+      ansible.builtin.shell: docker compose up -d
+      args:
+        chdir: /opt/app
+
+    # ---- Let's Encrypt certificate for the IP address ----
+
+    - name: Install certbot (snap = latest version; IP certificates need >= 5.4)
+      ansible.builtin.command: snap install --classic certbot
+      args:
+        creates: /snap/bin/certbot
+
+    # certbot runs this after every new or renewed certificate.
+    - name: Install hook that hands new certificates to nginx
+      ansible.builtin.copy:
+        dest: /usr/local/bin/exposed-cert-deploy
+        owner: root
+        group: root
+        mode: "0755"
+        content: |
+          #!/bin/sh
+          # Copy the certificate to the files nginx uses, then reload nginx
+          # (no downtime). RENEWED_LINEAGE is set by certbot.
+          set -e
+          /usr/bin/install -m 0644 "$RENEWED_LINEAGE/fullchain.pem" /opt/app/certs/server.crt
+          /usr/bin/install -m 0600 "$RENEWED_LINEAGE/privkey.pem" /opt/app/certs/server.key
+          /usr/bin/docker exec gateway-nginx nginx -s reload
+
+    # IP certificates are only issued with the 6-day "shortlived" profile.
+    # certbot's systemd timer (installed by the snap) renews them automatically.
+    - name: Get the Let's Encrypt certificate (first run only)
+      ansible.builtin.command: >
+        /snap/bin/certbot certonly
+        --non-interactive --agree-tos --register-unsafely-without-email
+        --preferred-profile shortlived
+        --webroot --webroot-path /var/www/certbot
+        --ip-address {{ ansible_host | default(inventory_hostname) }}
+        --cert-name exposed
+        --deploy-hook /usr/local/bin/exposed-cert-deploy
+      args:
+        creates: /etc/letsencrypt/live/exposed/fullchain.pem
+
+    - name: Show running containers
+      ansible.builtin.command: docker ps
+      register: docker_ps
+      changed_when: false
+
+    - name: Display containers
+      ansible.builtin.debug:
+        var: docker_ps.stdout_lines

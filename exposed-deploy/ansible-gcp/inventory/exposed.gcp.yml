@@ -1,0 +1,28 @@
+# GCP equivalent of aws_ec2.yml.
+# The file name must end in "gcp.yml" or the google.cloud plugin ignores it.
+plugin: google.cloud.gcp_compute
+
+# Uses Application Default Credentials (same as Terraform):
+#   - locally: `gcloud auth application-default login`
+#   - in CI:   google-github-actions/auth
+auth_kind: application
+
+projects:
+  - project-53a59895-0ed0-4188-8c2
+
+zones:
+  - europe-west9-a
+
+filters:
+  - status = RUNNING
+
+hostnames:
+  - name
+
+# labels.name=terraform  ->  group "tag_terraform" (same as on AWS)
+keyed_groups:
+  - key: labels.name
+    prefix: tag
+
+compose:
+  ansible_host: networkInterfaces[0].accessConfigs[0].natIP

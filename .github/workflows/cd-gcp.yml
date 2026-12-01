@@ -1,0 +1,77 @@
+name: Terraform + Ansible Deploy (GCP)
+
+on:
+  workflow_dispatch:
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+
+    permissions:
+      contents: read
+      id-token: write # lets GitHub issue the OIDC token that Google trusts
+
+    env:
+      TF_VAR_project_id: ${{ vars.GCP_PROJECT_ID }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      # Workload Identity Federation: no key file. Exchanges GitHub's OIDC token
+      # for short-lived credentials of the service account and exports
+      # GOOGLE_APPLICATION_CREDENTIALS, which Terraform and Ansible both read.
+      - name: Authenticate to Google Cloud
+        uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ vars.GCP_WIF_PROVIDER }}
+          service_account: ${{ vars.GCP_SERVICE_ACCOUNT }}
+
+      - name: Setup Terraform
+        uses: hashicorp/setup-terraform@v3
+
+      - name: Terraform Init
+        working-directory: exposed-deploy/terraform-gcp
+        run: terraform init
+
+      - name: Terraform Validate
+        working-directory: exposed-deploy/terraform-gcp
+        run: terraform validate
+
+      - name: Terraform Plan
+        working-directory: exposed-deploy/terraform-gcp
+        run: terraform plan
+
+      - name: Terraform Apply
+        working-directory: exposed-deploy/terraform-gcp
+        run: terraform apply -auto-approve
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install Ansible
+        run: |
+          python -m pip install --upgrade pip
+          pip install ansible google-auth requests
+          ansible-galaxy collection install google.cloud
+
+      - name: Create Vault password file
+        working-directory: exposed-deploy/ansible-gcp
+        run: |
+          echo "${{ secrets.ANSIBLE_VAULT_PASSWORD }}" > vault-password.txt
+          chmod 600 vault-password.txt
+
+      - name: Fix SSH key permissions
+        working-directory: exposed-deploy/ansible-gcp
+        run: chmod 400 ../terraform-gcp/ansible-key.pem
+
+      - name: Run Ansible
+        working-directory: exposed-deploy/ansible-gcp
+        run: |
+          ansible-playbook \
+            -i inventory/exposed.gcp.yml \
+            deploy.yml \
+            --vault-password-file vault-password.txt \
+            --private-key ../terraform-gcp/ansible-key.pem

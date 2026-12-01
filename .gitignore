@@ -24,3 +24,8 @@
 # OS files
 .DS_Store
 Thumbs.db
+# Credentials (never commit these)
+exposed-deploy/terraform-gcp/*.pem
+**/*-sa-key.json
+**/application_default_credentials.json
+**/vault-password.txt
