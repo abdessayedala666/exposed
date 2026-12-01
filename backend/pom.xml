@@ -9,8 +9,8 @@
         <groupId>org.springframework.boot</groupId>
         <artifactId>spring-boot-starter-parent</artifactId>
 
-        <!-- FIX: upgraded Spring Boot to patched version (fixes CVEs from Trivy) -->
-        <version>4.0.6</version>
+        <!-- 4.0.10 brings Spring Framework 7.0.11 + Tomcat 11.0.27 (fixes the Trivy CRITICAL CVEs) -->
+        <version>4.0.10</version>
         <relativePath/>
     </parent>
 
@@ -22,7 +22,8 @@
         <!-- FIX: Java 25 is extremely risky / unsupported in most Spring ecosystems -->
         <!-- safer: use LTS version -->
         <java.version>21</java.version>
-    	<tomcat.version>11.0.22</tomcat.version>
+        <!-- No tomcat.version override: Spring Boot manages a patched Tomcat itself.
+             Pinning it here kept an old, vulnerable Tomcat after Boot upgrades. -->
 
         <sonar.organization>abdessayedala666</sonar.organization>
     </properties>
