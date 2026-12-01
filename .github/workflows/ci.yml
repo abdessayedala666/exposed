@@ -1,7 +1,15 @@
 name: CI
 
 on:
-  workflow_dispatch:
+  push:
+    branches: [main] # every commit pushed to main
+  workflow_dispatch: # manual run still possible
+
+# A newer push cancels the older CI run (both would push :latest).
+# A cancelled run does not trigger the GCP deploy.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
 
 permissions:
   contents: read

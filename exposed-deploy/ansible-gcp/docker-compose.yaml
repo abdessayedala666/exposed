@@ -5,7 +5,7 @@ services:
     build:
       context: ./nginx
 
-    image: ghcr.io/abdessayedala666/nginx:latest
+    image: ghcr.io/abdessayedala666/exposed/nginx:latest
 
     container_name: gateway-nginx
 
@@ -31,7 +31,7 @@ services:
     build:
       context: ./frontend
 
-    image: ghcr.io/abdessayedala666/frontend:latest
+    image: ghcr.io/abdessayedala666/exposed/frontend:latest
 
     container_name: frontend
 
@@ -43,7 +43,7 @@ services:
     build:
       context: ./backend
 
-    image: ghcr.io/abdessayedala666/backend:latest
+    image: ghcr.io/abdessayedala666/exposed/backend:latest
 
     container_name: backend
 

@@ -1,10 +1,23 @@
 name: Terraform + Ansible Deploy (GCP)
 
 on:
+  # Runs automatically after the "CI" workflow finishes on main...
+  workflow_run:
+    workflows: ["CI"]
+    types: [completed]
+    branches: [main]
+  # ...or manually from the Actions tab.
   workflow_dispatch:
+
+# Never run two deploys at once or cancel one halfway (Terraform state lock).
+concurrency:
+  group: cd-gcp
+  cancel-in-progress: false
 
 jobs:
   deploy:
+    # Only deploy if CI succeeded (skip when it failed or was cancelled).
+    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
     runs-on: ubuntu-latest
 
     permissions:
@@ -15,8 +28,11 @@ jobs:
       TF_VAR_project_id: ${{ vars.GCP_PROJECT_ID }}
 
     steps:
+      # Deploy exactly the commit CI just built (manual runs: latest main).
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
 
       # Workload Identity Federation: no key file. Exchanges GitHub's OIDC token
       # for short-lived credentials of the service account and exports
