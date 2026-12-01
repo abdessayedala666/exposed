@@ -146,10 +146,64 @@
 
     # ---- Let's Encrypt certificate for the IP address ----
 
-    - name: Install certbot (snap = latest version; IP certificates need >= 5.4)
-      ansible.builtin.command: snap install --classic certbot
+    # certbot comes from PyPI, not the snap store: api.snapcraft.io often times
+    # out from GCP VMs. IP certificates need certbot >= 5.4.
+    - name: Install Python venv support (for certbot)
+      ansible.builtin.apt:
+        name: python3-venv
+        state: present
+      register: venv_install
+      until: venv_install is succeeded
+      retries: 5
+      delay: 10
+
+    - name: Install certbot into /opt/certbot
+      ansible.builtin.shell: |
+        python3 -m venv /opt/certbot
+        /opt/certbot/bin/pip install --quiet 'certbot>=5.4'
       args:
-        creates: /snap/bin/certbot
+        creates: /opt/certbot/bin/certbot
+      register: certbot_install
+      until: certbot_install is succeeded
+      retries: 3
+      delay: 10
+
+    # Renewal: twice a day; certbot only renews when the cert is close to expiry.
+    - name: Add certbot renewal service
+      ansible.builtin.copy:
+        dest: /etc/systemd/system/certbot-renew.service
+        mode: "0644"
+        content: |
+          [Unit]
+          Description=Renew Let's Encrypt certificates
+          After=network-online.target
+
+          [Service]
+          Type=oneshot
+          ExecStart=/opt/certbot/bin/certbot renew --quiet
+
+    - name: Add certbot renewal timer (twice a day)
+      ansible.builtin.copy:
+        dest: /etc/systemd/system/certbot-renew.timer
+        mode: "0644"
+        content: |
+          [Unit]
+          Description=Run certbot renew twice a day
+
+          [Timer]
+          OnCalendar=*-*-* 00,12:00:00
+          RandomizedDelaySec=1h
+          Persistent=true
+
+          [Install]
+          WantedBy=timers.target
+
+    - name: Enable the renewal timer
+      ansible.builtin.systemd:
+        name: certbot-renew.timer
+        enabled: true
+        state: started
+        daemon_reload: true
 
     # certbot runs this after every new or renewed certificate.
     - name: Install hook that hands new certificates to nginx
@@ -168,10 +222,10 @@
           /usr/bin/docker exec gateway-nginx nginx -s reload
 
     # IP certificates are only issued with the 6-day "shortlived" profile.
-    # certbot's systemd timer (installed by the snap) renews them automatically.
+    # The certbot-renew.timer above renews them automatically.
     - name: Get the Let's Encrypt certificate (first run only)
       ansible.builtin.command: >
-        /snap/bin/certbot certonly
+        /opt/certbot/bin/certbot certonly
         --non-interactive --agree-tos --register-unsafely-without-email
         --preferred-profile shortlived
         --webroot --webroot-path /var/www/certbot
