@@ -46,21 +46,20 @@ jobs:
       - name: Setup Terraform
         uses: hashicorp/setup-terraform@v3
 
+      # Each Terraform step retries once after 30s (Google API network glitches).
       - name: Terraform Init
         working-directory: exposed-deploy/terraform-gcp
-        run: terraform init
+        run: terraform init || (sleep 30 && terraform init)
 
       - name: Terraform Validate
         working-directory: exposed-deploy/terraform-gcp
         run: terraform validate
 
-      - name: Terraform Plan
-        working-directory: exposed-deploy/terraform-gcp
-        run: terraform plan
-
+      # Creates whatever is missing. If the infra already exists this changes
+      # nothing and the job goes on to redeploy the new images with Ansible.
       - name: Terraform Apply
         working-directory: exposed-deploy/terraform-gcp
-        run: terraform apply -auto-approve
+        run: terraform apply -auto-approve || (sleep 30 && terraform apply -auto-approve)
 
       - name: Setup Python
         uses: actions/setup-python@v5
