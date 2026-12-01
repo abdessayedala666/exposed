@@ -40,7 +40,6 @@
           - docker-compose-v2
         state: present
         update_cache: true
-        cache_valid_time: 86400 # refresh package lists at most once a day
       # Ubuntu's mirror is several servers; if one answers 503, a new attempt
       # usually lands on a healthy one.
       register: docker_install
